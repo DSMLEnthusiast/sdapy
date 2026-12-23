@@ -1,0 +1,286 @@
+"""Explicit ODE discovery and forward trajectory validation."""
+
+from collections.abc import Callable
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+from scipy.integrate import solve_ivp
+
+from ..core import (
+    PolynomialLibrary,
+    forward_select,
+    sequential_threshold_least_squares,
+)
+from ._validation import (
+    ModelFitInputs,
+    ModelFitSelection,
+    ModelValidationInputs,
+    PredictionInputs,
+    SimulationInputs,
+)
+from .differentiation import estimate_derivatives
+
+
+class SparseODE:
+    """Discover x' = f(x, u) or x'' = f(x, x', u) using polynomial sparsity.
+
+    Signals and inputs use rows for time and columns for variables. Smoothing
+    is applied to measured states, not to known forcing inputs.
+    """
+
+    def __init__(
+        self,
+        *,
+        order: int = 1,
+        degree: int = 3,
+        threshold: float = 0.05,
+        alpha: float = 1e-8,
+        window_length: int = 21,
+        polyorder: int = 3,
+        include_bias: bool = True,
+        selection: str = "stlsq",
+        condition_limit: float = 50.0,
+        min_improvement: float = 0.05,
+        max_terms: int | None = None,
+    ):
+        """Configure an ODE model; initialization returns None.
+
+        Args:
+            order: Highest state derivative to discover (1 or 2).
+            degree: Maximum polynomial feature degree.
+            threshold: Dimensionless STLSQ coefficient threshold.
+            alpha: Ridge strength used during STLSQ selection.
+            window_length: Odd smoothing window length.
+            polyorder: Local smoothing polynomial degree.
+            include_bias: Whether the feature library includes an intercept.
+            selection: Selection method, ``"stlsq"`` or ``"forward"``.
+            condition_limit: Maximum condition number for forward selection.
+            min_improvement: Required relative validation MSE decrease.
+            max_terms: Forward-selection term limit, excluding the intercept.
+        """
+        self.order = order
+        self.degree = degree
+        self.threshold = threshold
+        self.alpha = alpha
+        self.window_length = window_length
+        self.polyorder = polyorder
+        self.include_bias = include_bias
+        self.selection = selection
+        self.condition_limit = condition_limit
+        self.min_improvement = min_improvement
+        self.max_terms = max_terms
+
+    def fit(
+        self,
+        time: ArrayLike,
+        signals: ArrayLike,
+        *,
+        inputs: ArrayLike | None = None,
+        validation_data: tuple[ArrayLike, ArrayLike] | None = None,
+        validation_inputs: ArrayLike | None = None,
+    ) -> "SparseODE":
+        """Fit after removing smoothing-window edges from regression.
+
+        For order two, pass positions only: velocities are estimated internally.
+        For order one, pass all measured state variables. Forward selection
+        requires independently split raw ``validation_data=(time, signals)``
+        and, when fitting a forced model, ``validation_inputs``.
+
+        Args:
+            time: Uniformly sampled training times.
+            signals: Measured training states, with samples in rows.
+            inputs: Optional synchronized training forcing measurements.
+            validation_data: Independent raw (time, signals) for forward selection.
+            validation_inputs: Synchronized validation forcing, when applicable.
+
+        Returns:
+            This fitted model.
+        """
+        ModelFitSelection(self.selection, validation_data, validation_inputs).validate()
+        estimate = estimate_derivatives(
+            time,
+            signals,
+            order=self.order,
+            window_length=self.window_length,
+            polyorder=self.polyorder,
+        )
+        n_states = estimate.derivatives[0].shape[1]
+        # The highest derivative is the target, never a candidate feature.
+        blocks = list(estimate.derivatives[: self.order])
+        names = [f"x{i}" for i in range(n_states)]
+        if self.order == 2:
+            names += [f"d_x{i}" for i in range(n_states)]
+        n_inputs = 0
+        if inputs is not None:
+            forcing = ModelFitInputs(inputs, len(estimate.time)).validate()
+            n_inputs = forcing.shape[1]
+            blocks.append(forcing)
+            names += [f"u{i}" for i in range(n_inputs)]
+        library = PolynomialLibrary(self.degree, include_bias=self.include_bias)
+        candidates = library.fit_transform(np.column_stack(blocks)[estimate.interior])
+        target = estimate.derivatives[self.order][estimate.interior]
+        feature_names = library.get_feature_names(names)
+        history = None
+        if self.selection == "stlsq":
+            coefficients = sequential_threshold_least_squares(
+                candidates, target, threshold=self.threshold, alpha=self.alpha
+            )
+        else:
+            # Differentiate the separate raw validation series independently to avoid
+            # smoothing across the training/validation boundary.
+            validation = estimate_derivatives(
+                validation_data[0],
+                validation_data[1],
+                order=self.order,
+                window_length=self.window_length,
+                polyorder=self.polyorder,
+            )
+            val_forcing = ModelValidationInputs(
+                n_states,
+                validation.derivatives[0].shape[1],
+                n_inputs,
+                len(validation.time),
+                validation_inputs,
+            ).validate()
+            validation_blocks = list(validation.derivatives[: self.order])
+            if val_forcing is not None:
+                validation_blocks.append(val_forcing)
+            validation_candidates = library.transform(
+                np.column_stack(validation_blocks)[validation.interior]
+            )
+            result = forward_select(
+                candidates,
+                target,
+                validation_candidates,
+                validation.derivatives[self.order][validation.interior],
+                feature_names=feature_names,
+                bias_index=0 if self.include_bias else None,
+                condition_limit=self.condition_limit,
+                min_improvement=self.min_improvement,
+                max_terms=self.max_terms,
+            )
+            coefficients = result.coefficients
+            history = result.histories
+        self.library_ = library
+        self.coef_ = coefficients
+        self.feature_names_ = feature_names
+        self.n_states_ = n_states
+        self.n_inputs_ = n_inputs
+        self.order_ = self.order
+        self.derivative_estimate_ = estimate
+        self.selection_history_ = history
+        return self
+
+    def _check_fitted(self) -> None:
+        """Check this model's fitted state; return None or raise RuntimeError."""
+        if not hasattr(self, "coef_"):
+            raise RuntimeError("Fit the ODE model first.")
+
+    def predict(
+        self,
+        signals: ArrayLike,
+        *,
+        velocities: ArrayLike | None = None,
+        inputs: ArrayLike | None = None,
+    ) -> NDArray[np.float64]:
+        """Predict the highest derivative, not a future state.
+
+        Order-two models require velocities supplied by the caller.
+
+        Args:
+            signals: State values, with samples in rows.
+            velocities: State velocities for an order-two model.
+            inputs: Synchronized forcing for a model fitted with inputs.
+
+        Returns:
+            Highest derivative estimates, shaped (samples, states).
+        """
+        self._check_fitted()
+        blocks = PredictionInputs(
+            signals, velocities, inputs, self.n_states_, self.order_, self.n_inputs_
+        ).validate()
+        with np.errstate(over="raise", invalid="raise"):
+            prediction = self.library_.transform(np.column_stack(blocks)) @ self.coef_
+        if not np.isfinite(prediction).all():
+            raise ValueError("Derivative prediction produced nonfinite values.")
+        return prediction
+
+    def equations(self, *, precision: int = 5) -> list[str]:
+        """Return equations with coefficients formatted to ``precision`` digits."""
+        self._check_fitted()
+        equations = []
+        for column in range(self.n_states_):
+            terms = [
+                f"{coefficient:+.{precision}g}*{name}"
+                for name, coefficient in zip(
+                    self.feature_names_, self.coef_[:, column], strict=True
+                )
+                if coefficient != 0
+            ]
+            rhs = " ".join(terms).lstrip("+") if terms else "0"
+            lhs = f"d_x{column}/dt" if self.order_ == 1 else f"d2_x{column}/dt2"
+            equations.append(f"{lhs} = {rhs}")
+        return equations
+
+    def simulate(
+        self,
+        time: ArrayLike,
+        initial_state: ArrayLike,
+        *,
+        initial_velocity: ArrayLike | None = None,
+        inputs: Callable[[float], ArrayLike] | None = None,
+        rtol: float = 1e-7,
+        atol: float = 1e-9,
+    ) -> NDArray[np.float64]:
+        """Integrate from initial conditions and return states (samples, states).
+
+        For forced models, ``inputs(t)`` must return a vector of known inputs.
+        An order-two simulation returns positions, not the augmented velocities.
+
+        Args:
+            time: Increasing time points at which to return states.
+            initial_state: Initial state vector.
+            initial_velocity: Initial velocity vector for an order-two model.
+            inputs: Callable returning forcing at a given time, if required.
+            rtol: Relative tolerance for the ODE integrator.
+            atol: Absolute tolerance for the ODE integrator.
+
+        Returns:
+            Simulated states, shaped (samples, states).
+        """
+        self._check_fitted()
+        t, initial = SimulationInputs(
+            time,
+            initial_state,
+            initial_velocity,
+            inputs,
+            self.n_states_,
+            self.order_,
+            self.n_inputs_,
+        ).validate()
+
+        def rhs(at: float, state: NDArray[np.float64]) -> NDArray[np.float64]:
+            """Return the augmented state derivative at time ``at`` for ``state``."""
+            forcing = None
+            if inputs is not None:
+                forcing = np.asarray(inputs(at), dtype=float).reshape(1, -1)
+            position = state[: self.n_states_][None, :]
+            velocity = state[self.n_states_ :][None, :] if self.order_ == 2 else None
+            highest = self.predict(position, velocities=velocity, inputs=forcing)[0]
+            if self.order_ == 1:
+                return highest
+            return np.concatenate((state[self.n_states_ :], highest))
+
+        solution = solve_ivp(
+            rhs,
+            (t[0], t[-1]),
+            initial,
+            t_eval=t,
+            rtol=rtol,
+            atol=atol,
+        )
+        if not solution.success:
+            raise RuntimeError(f"ODE integration failed: {solution.message}")
+        if not np.isfinite(solution.y).all():
+            raise RuntimeError("ODE integration produced nonfinite states.")
+        return solution.y[: self.n_states_].T
