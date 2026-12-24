@@ -75,6 +75,10 @@ pixi run --locked jupyter nbconvert --to notebook --execute --stdout \
   examples/notebooks/*.ipynb > /dev/null
 ```
 
+GitHub Actions runs the locked checks, example, and notebooks on pull requests
+and pushes to `main`. It also tests the built wheel on Python 3.11 with the
+minimum supported dependencies and on Python 3.13 with the latest ones.
+
 ## Discover an equation
 
 ```python
