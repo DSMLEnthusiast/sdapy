@@ -159,18 +159,14 @@ class PredictionInputs:
 
 
 @dataclass(frozen=True)
-class SimulationInputs:
-    time: ArrayLike
+class InitialConditions:
     initial_state: ArrayLike
     initial_velocity: ArrayLike | None
-    inputs: Callable[[float], ArrayLike] | None
     n_states: int
     order: int
-    n_inputs: int
 
-    def validate(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        """Check simulation fields; return time and initial state including velocity."""
-        t = TimeInput(self.time).validate()
+    def validate(self) -> NDArray[np.float64]:
+        """Validate and combine the physical initial conditions."""
         initial = np.asarray(self.initial_state, dtype=float)
         if initial.shape != (self.n_states,) or not np.isfinite(initial).all():
             raise ValueError("initial_state must be a finite vector of state values.")
@@ -183,6 +179,25 @@ class SimulationInputs:
             initial = np.concatenate((initial, velocity))
         elif self.initial_velocity is not None:
             raise ValueError("initial_velocity is only accepted for order-two models.")
+        return initial
+
+
+@dataclass(frozen=True)
+class SimulationInputs:
+    time: ArrayLike
+    initial_state: ArrayLike
+    initial_velocity: ArrayLike | None
+    inputs: Callable[[float], ArrayLike] | None
+    n_states: int
+    order: int
+    n_inputs: int
+
+    def validate(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Check simulation fields; return time and initial state including velocity."""
+        t = TimeInput(self.time).validate()
+        initial = InitialConditions(
+            self.initial_state, self.initial_velocity, self.n_states, self.order
+        ).validate()
         if self.n_inputs and not callable(self.inputs):
             raise ValueError("Forced simulations require an inputs(time) callable.")
         if not self.n_inputs and self.inputs is not None:

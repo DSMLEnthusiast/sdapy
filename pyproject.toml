@@ -27,6 +27,8 @@ sympy = ">=1.12"
 pytest = ">=8"
 ruff = ">=0.9"
 python-build = ">=1.2"
+notebook = ">=7,<8"
+nbconvert-core = ">=7,<8"
 
 [tool.pixi.pypi-dependencies]
 sdapy = { path = ".", editable = true }
@@ -37,6 +39,8 @@ lint = "ruff check ."
 format-check = "ruff format --check ."
 build = "python -m build"
 example = "python examples/damped_oscillator.py"
+notebooks = "jupyter notebook --ServerApp.root_dir=examples/notebooks"
+notebook-kernel = "python -m ipykernel install --user --name sdapy-pixi --display-name \"Python (SDAPy Pixi)\""
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

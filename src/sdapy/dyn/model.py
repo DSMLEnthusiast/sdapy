@@ -18,6 +18,7 @@ from ._validation import (
     PredictionInputs,
     SimulationInputs,
 )
+from .calibration import CalibrationResult, _calibrate
 from .differentiation import estimate_derivatives
 
 
@@ -221,6 +222,56 @@ class SparseODE:
             lhs = f"d_x{column}/dt" if self.order_ == 1 else f"d2_x{column}/dt2"
             equations.append(f"{lhs} = {rhs}")
         return equations
+
+    def calibrate(
+        self,
+        time: ArrayLike,
+        signals: ArrayLike,
+        *,
+        initial_state: ArrayLike,
+        measurement_covariance: ArrayLike,
+        state_prior_covariance: ArrayLike,
+        coefficient_prior_variance: float,
+        initial_velocity: ArrayLike | None = None,
+        validation_inputs: ArrayLike | None = None,
+        process_covariance_rate: ArrayLike = 0.0,
+    ) -> CalibrationResult:
+        """Tune only fitted nonzero coefficients using an augmented EKF.
+
+        Use validation data separate from discovery and final testing. The
+        initial conditions are the prior at ``time[0]``; the EKF assimilates
+        measurements starting at the second sample, so the first measurement
+        may be used for initialization without counting it twice.
+
+        ``signals`` contains raw states (positions only for order two).
+        ``initial_velocity`` is required for order two. For a forced model,
+        ``validation_inputs`` contains aligned forcing samples, interpolated
+        linearly between times.
+
+        Covariance arguments are full matrices or scalar multiples of the
+        identity. The measurement covariance describes observed signals;
+        the state prior and process covariance describe the physical state
+        (positions then velocities for order two). Process covariance is a
+        continuous-time rate (state units squared per unit time). The
+        coefficient prior variance is per active coefficient in its original
+        units; coefficient process noise is zero.
+
+        Returns a calibrated copy and diagnostics. The original model is not
+        changed. Filtered states are not open-loop test predictions.
+        """
+        self._check_fitted()
+        return _calibrate(
+            self,
+            time,
+            signals,
+            initial_state,
+            initial_velocity,
+            validation_inputs,
+            measurement_covariance,
+            state_prior_covariance,
+            coefficient_prior_variance,
+            process_covariance_rate,
+        )
 
     def simulate(
         self,

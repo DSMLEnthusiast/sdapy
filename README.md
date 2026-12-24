@@ -13,6 +13,8 @@ of nonlinear dynamics), not a guarantee of the unique physical law behind data.
 
 ## Development with Pixi
 
+New to the codebase? Start with the [developer architecture guide](docs/developer-guide.md).
+
 Install [Pixi](https://pixi.sh), then from this directory:
 
 ```bash
@@ -38,6 +40,40 @@ python -m pip install .
 
 Use an isolated environment rather than installing scientific packages into
 an OS-managed Python installation.
+
+### Run the notebook examples
+
+From the repository root, run `pixi run --locked notebooks` to open Jupyter
+Notebook in [`examples/notebooks/`](examples/notebooks/). Open a notebook and
+select **Run > Run All Cells**. The examples generate their own data and use
+assertions to check the results; no downloads are needed to run their cells.
+Jupyter is part of the Pixi development environment, not a dependency of the
+installed `sdapy` package.
+
+The [constraint discovery notebook](examples/notebooks/constraint_discovery.ipynb)
+adds Gaussian measurement noise to synthetic targets and checks held-out error
+against the noise scale rather than requiring exact recovery.
+
+For **VS Code**, install the Jupyter extension and register a named kernel
+from the repository root:
+
+```bash
+pixi run --locked notebook-kernel
+```
+
+In the notebook, choose **Select Kernel > Select Another Kernel > Jupyter
+Kernel**, then select **Python (SDAPy Pixi)**. If it does not appear right
+away, run **Developer: Reload Window** and reopen the picker. Registration
+is per user and stores the checkout's absolute Python path; rerun the
+command if you move the checkout or want to use another copy.
+
+To run all notebooks without a browser or modifying the source notebooks:
+
+```bash
+pixi run --locked jupyter nbconvert --to notebook --execute --stdout \
+  --ExecutePreprocessor.kernel_name=python3 \
+  examples/notebooks/*.ipynb > /dev/null
+```
 
 ## Discover an equation
 
@@ -73,6 +109,40 @@ Here `measured_positions` is your measurement array sampled at `t`; see
 For multiple signals, use arrays shaped `(n_samples, n_signals)`. A single
 signal may also be a 1D array. Returned predictions always have two dimensions.
 For first-order discovery, supply all measured state variables.
+
+### Tune a discovered ODE on separate validation data
+
+Fit on training data to choose the equation terms, then use a separate
+validation trajectory to tune just those terms. `calibrate()` uses an
+extended Kalman filter and returns a calibrated copy; it does not change the
+original fit or replace derivative estimation during discovery.
+
+```python
+calibration = model.calibrate(
+    validation_time,
+    validation_positions,
+    initial_state=[0.8],
+    initial_velocity=[0.0],  # Omit for a first-order model.
+    measurement_covariance=0.002**2,
+    state_prior_covariance=1e-6,
+    coefficient_prior_variance=0.01,
+)
+prediction = calibration.model.simulate(
+    test_time, initial_state=[1.0], initial_velocity=[0.0]
+)
+```
+
+Supply raw validation states (positions only for order two) and known
+initial conditions. For a forced model, pass synchronized `validation_inputs`
+and provide the usual forcing callable to `simulate()`. Set covariance
+values in the units of the model and measurements. Calibration cannot
+recover omitted terms, and weakly excited data may not determine active
+coefficients reliably.
+
+If discovery uses forward selection, its selection-validation data must be
+separate from the calibration data. Reserve a third batch for open-loop
+testing; EKF-filtered validation states used measurement corrections and
+are not test predictions. See the [ODE notebook](examples/notebooks/ode_recovery.ipynb).
 
 ## Discover a candidate mass balance
 
