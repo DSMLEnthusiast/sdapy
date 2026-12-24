@@ -65,3 +65,10 @@ def test_invalid_regression_parameters(kwargs):
 def test_underdetermined_library_is_rejected():
     with pytest.raises(ValueError, match="as many samples"):
         sequential_threshold_least_squares(np.ones((3, 4)), np.ones(3))
+
+
+def test_dependent_retained_terms_warn_without_changing_the_fit():
+    x = np.random.default_rng(3).normal(size=100)
+    with pytest.warns(RuntimeWarning, match="linearly dependent"):
+        coef = sequential_threshold_least_squares(np.column_stack((x, x)), 2 * x)
+    assert_allclose(coef[:, 0], [1, 1], atol=1e-12)

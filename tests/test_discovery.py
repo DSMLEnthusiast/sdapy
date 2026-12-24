@@ -183,3 +183,82 @@ def test_use_before_fit_is_explicit_error():
         model.predict([1.0])
     with pytest.raises(RuntimeError, match="Fit"):
         model.simulate([0, 1], [1.0])
+
+
+def test_forced_simulation_resolves_short_pulse():
+    model = SparseODE(degree=1, include_bias=False, window_length=15)
+    t = np.linspace(0, 10, 501)
+    u = np.sin(t)
+    x = trajectory(lambda at, s: -s + np.sin(at), t, [1.0])
+    model.fit(t, x, inputs=u)
+
+    def pulse(at):
+        return [1.0 if 50 <= at <= 51 else 0.0]
+
+    time = np.linspace(0, 100, 1001)
+    peak = model.simulate(time, [0.0], inputs=pulse).max()
+    assert_allclose(peak, 1 - np.exp(-1), atol=1e-3)
+    coarse = [0.0, 51.0, 100.0]
+    limited = model.simulate(coarse, [0.0], inputs=pulse, max_step=0.1)
+    assert_allclose(limited[1, 0], 1 - np.exp(-1), atol=1e-3)
+    for invalid in (0, -1, np.nan):
+        with pytest.raises(ValueError, match="max_step"):
+            model.simulate(coarse, [0.0], inputs=pulse, max_step=invalid)
+
+
+@pytest.mark.parametrize("step", [0.1, 0.01, 0.001])
+def test_accepts_uniform_epoch_timestamps(step):
+    relative = np.arange(200) * step
+    signal = np.sin(relative / step / 20)
+    expected = estimate_derivatives(relative, signal, window_length=15)
+    actual = estimate_derivatives(1.7e9 + relative, signal, window_length=15)
+    assert_allclose(actual.derivatives[1], expected.derivatives[1], rtol=1e-4)
+
+    jittered = 1.7e9 + relative
+    jittered[100] += 0.1 * step
+    with pytest.raises(ValueError, match="uniformly sampled"):
+        estimate_derivatives(jittered, signal, window_length=15)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_simulation_matches_integrating_predictions(order):
+    t = np.linspace(0, 6, 601)
+    signals = np.column_stack((np.cos(t), np.sin(1.3 * t)))
+    model = SparseODE(order=order, degree=3, window_length=21, polyorder=5)
+    model.fit(t, signals, inputs=np.sin(t))
+    model.coef_ = np.random.default_rng(1).normal(0, 0.05, model.coef_.shape)
+    model.coef_[::3] = 0
+    n = model.n_states_
+    initial = np.array([0.4, -0.2, 0.1, 0.3])[: order * n]
+
+    def rhs(at, state):
+        velocity = state[None, n:] if order == 2 else None
+        highest = model.predict(
+            state[None, :n], velocities=velocity, inputs=[[np.sin(at)]]
+        )[0]
+        return np.r_[state[n:], highest]
+
+    time = np.linspace(0, 2, 21)
+    actual = model.simulate(
+        time,
+        initial[:n],
+        initial_velocity=initial[n:] if order == 2 else None,
+        inputs=lambda at: [np.sin(at)],
+        rtol=1e-10,
+        atol=1e-12,
+    )
+    assert_allclose(actual, trajectory(rhs, time, initial)[:, :n], atol=1e-8)
+
+
+def test_simulation_rejects_invalid_forcing_and_supports_stiff_solvers():
+    t = np.linspace(0, 5, 501)
+    model = SparseODE(degree=1, include_bias=False).fit(t, np.exp(-0.5 * t))
+    model.coef_[:] = -1000
+    result = model.simulate([0, 0.001, 100], [1.0], method="LSODA")
+    assert_allclose(result[:, 0], [1, np.exp(-1), 0], atol=1e-5)
+
+    x = trajectory(lambda at, s: -s + np.sin(at), t, [1.0])
+    model.fit(t, x, inputs=np.sin(t))
+    for forcing in ([1.0, 2.0], [np.nan]):
+        with pytest.raises(ValueError, match="variable count|nonfinite"):
+            model.simulate([0, 1], [1.0], inputs=lambda _, u=forcing: u)

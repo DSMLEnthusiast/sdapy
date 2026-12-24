@@ -135,7 +135,10 @@ prediction = calibration.model.simulate(
 Supply raw validation states (positions only for order two) and known
 initial conditions. For a forced model, pass synchronized `validation_inputs`
 and provide the usual forcing callable to `simulate()`. Set covariance
-values in the units of the model and measurements. Calibration cannot
+values in the units of the model and measurements. Integration tolerances
+follow the current uncertainty, so results do not depend on the choice of
+signal units. A singular (positive semidefinite) `process_covariance_rate` is
+allowed. Calibration cannot
 recover omitted terms, and weakly excited data may not determine active
 coefficients reliably.
 
@@ -233,7 +236,9 @@ the example values.
 
 The search performs condition-limited forward selection, refits its support
 using sequentially thresholded least squares (`sparse_threshold`), and checks
-both limits again. After each validated relation, it excludes the last retained
+both limits again. With a `bias_index`, the threshold applies to centered data,
+so a large target offset does not hide real terms; the intercept is never
+thresholded and may be small but nonzero on noisy data. After each validated relation, it excludes the last retained
 term, resumes from the remaining prefix, and repeats. Exclusions accumulate;
 the first failed validation stops that target's search. This is a finite
 greedy heuristic, not an exhaustive search, so it can miss constraints.
@@ -366,11 +371,22 @@ prediction = model.simulate(
 )
 ```
 
+For forced models, the integrator step is limited to the largest gap in the
+requested times by default, so it does not step over longer forcing events. If
+the forcing has pulses shorter than that gap, set `max_step` below the pulse
+duration. Smaller steps make simulation slower.
+
+For stiff dynamics, where the default explicit solver needs very small steps,
+pass a SciPy `solve_ivp` method such as `method="LSODA"` to `simulate()` or
+`calibrate()`. `calibrate()` also accepts `rtol` and `max_step`.
+
 ## Assumptions and limitations
 
 - Finite, strictly increasing, uniformly sampled training times are required.
   Irregular grids, missing values, and duplicate timestamps are rejected;
-  clean/resample them explicitly before fitting.
+  clean/resample them explicitly before fitting. Large timestamps such as epoch
+  seconds are accepted within floating-point resolution, but times relative to
+  the start are more precise.
 - A smoothing window must be odd, larger than the local polynomial order,
   and shorter than the dataset. The local polynomial order must be at least
   the derivative order. Half a window is excluded at each end during fitting.
@@ -382,7 +398,9 @@ prediction = model.simulate(
 - Highly correlated terms, insufficient excitation, unmeasured states,
   outliers, and high noise can produce wrong or nonunique equations. A zero
   target yields zero coefficients; removing every term from a nonzero target
-  emits a warning. A nonconverged selection also emits a warning.
+  emits a warning. A nonconverged selection also emits a warning, as do
+  linearly dependent STLSQ terms, whose coefficients are not unique. Nearly
+  dependent terms can still be unstable without a warning.
 - Tune window length, degree, and threshold using separate trajectories or
   held-out time intervals. Smoothing uses neighboring samples: split raw data
   **before** smoothing to prevent train/validation leakage.

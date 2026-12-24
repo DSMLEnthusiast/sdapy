@@ -14,6 +14,7 @@ from ..core import (
     forward_select,
     sequential_threshold_least_squares,
 )
+from ..core._conditioning import normalize_columns
 from ..core._validation import MatrixInput, PositiveIntegerInput
 from ..core.regression import _column_rms
 from .discovery import CandidateLibrary, _names, _terms
@@ -71,6 +72,44 @@ def _scores(
     if not np.isfinite(rmse) or (r2 is not None and not np.isfinite(r2)):
         raise ValueError("Validation scores are nonfinite.")
     return rmse, r2
+
+
+def _sparse_refit(
+    predictors: NDArray[np.float64],
+    target: NDArray[np.float64],
+    support: list[int],
+    bias_index: int | None,
+    threshold: float,
+) -> NDArray[np.float64]:
+    """Refit the non-bias support sparsely and return a full coefficient vector.
+
+    With a bias, centered data are thresholded so a large offset cannot hide
+    real slopes. The intercept itself is not thresholded.
+    """
+    coefficients = np.zeros(predictors.shape[1])
+    design = predictors[:, support]
+    if bias_index is None:
+        coefficients[support] = sequential_threshold_least_squares(
+            design, target, threshold=threshold
+        )[:, 0]
+        return coefficients
+    normalized, means, scales, _ = normalize_columns(
+        np.column_stack((design, target)), center=True
+    )
+    slopes = (
+        sequential_threshold_least_squares(
+            normalized[:, :-1], normalized[:, -1], threshold=threshold
+        )[:, 0]
+        * scales[-1]
+        / scales[:-1]
+    )
+    intercept = means[-1] - means[:-1] @ slopes
+    magnitude = abs(means[-1]) + np.abs(means[:-1]) @ np.abs(slopes) + scales[-1]
+    if abs(intercept) <= len(target) * np.finfo(float).eps * magnitude:
+        intercept = 0.0  # Indistinguishable from rounding error.
+    coefficients[support] = slopes
+    coefficients[bias_index] = intercept
+    return coefficients
 
 
 def _independent(
@@ -146,8 +185,9 @@ def discover_constraints(
 
     ``max_validation_rmse`` is a nonnegative scalar or one value per Y column,
     in each target's units. Constant validation targets have undefined R² and
-    cannot be accepted. ``sparse_threshold`` is dimensionless. Independence
-    uses RMS-scaled coefficients with ``independence_tolerance`` as a relative
+    cannot be accepted. ``sparse_threshold`` is dimensionless; with a bias, it
+    applies to centered data and never removes the intercept. Independence uses
+    RMS-scaled coefficients with ``independence_tolerance`` as a relative
     singular-value threshold.
 
     SymPy equations retain fitted coefficients. Rationalized equations use
@@ -254,13 +294,9 @@ def discover_constraints(
                 stop_reasons.append(status)
                 break
             support = [predictor_names.index(name) for name in selected]
-            if bias_index is not None:
-                support.insert(0, bias_index)
-            sparse = sequential_threshold_least_squares(
-                predictors[:, support], y[:, target_index], threshold=sparse_threshold
-            )[:, 0]
-            coefficients = np.zeros(len(predictor_names))
-            coefficients[support] = sparse
+            coefficients = _sparse_refit(
+                predictors, y[:, target_index], support, bias_index, sparse_threshold
+            )
             rmse, r2 = _scores(y_val[:, target_index], predictors_val @ coefficients)
             if r2 is None:
                 status = "undefined_r2"

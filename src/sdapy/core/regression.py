@@ -28,6 +28,8 @@ def sequential_threshold_least_squares(
     Columns and targets are RMS-normalized before thresholding, making the
     threshold dimensionless. Ridge stabilizes selection; a final unregularized
     refit removes ridge bias on retained terms. Removed terms cannot re-enter.
+    Linearly dependent retained terms emit a ``RuntimeWarning``: the returned
+    minimum-norm coefficients are then only one of many equally good fits.
 
     Args:
         features: Candidate matrix, with samples in rows.
@@ -74,9 +76,17 @@ def sequential_threshold_least_squares(
             )
         if active.any():
             # Refit the selected support without ridge to reduce coefficient bias.
-            coefficients[active, column] = np.linalg.lstsq(
+            fitted, _, rank, _ = np.linalg.lstsq(
                 normalized_x[:, active], normalized_y[:, column], rcond=None
-            )[0]
+            )
+            coefficients[active, column] = fitted
+            if rank < active.sum():
+                warnings.warn(
+                    f"Retained terms for target {column} are linearly dependent; "
+                    "their coefficients are not unique.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
         else:
             warnings.warn(
                 f"Threshold removed all candidate terms for target {column}.",
