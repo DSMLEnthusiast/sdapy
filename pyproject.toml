@@ -9,8 +9,24 @@ description = "Scientific data analysis tools, including sparse discovery of exp
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [{ name = "DSMLEnthusiast" }]
+keywords = ["dynamical systems", "ODE", "SINDy", "sparse regression", "system identification"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+]
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "scipy>=1.12", "sympy>=1.12"]
+
+[project.urls]
+Repository = "https://github.com/DSMLEnthusiast/sdapy"
+Issues = "https://github.com/DSMLEnthusiast/sdapy/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/sdapy"]

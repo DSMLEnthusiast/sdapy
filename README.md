@@ -11,9 +11,18 @@ second-order ordinary differential equations (ODEs).
 This is an initial implementation of the SINDy approach (sparse identification
 of nonlinear dynamics), not a guarantee of the unique physical law behind data.
 
+## Installation
+
+SDAPy supports Linux only and requires Python 3.11 or later. It is not tested on
+Windows or macOS.
+
+```bash
+python -m pip install sdapy
+```
+
 ## Development with Pixi
 
-New to the codebase? Start with the [developer architecture guide](docs/developer-guide.md).
+New to the codebase? Start with the [developer architecture guide](https://github.com/DSMLEnthusiast/sdapy/blob/main/docs/developer-guide.md).
 
 Install [Pixi](https://pixi.sh), then from this directory:
 
@@ -29,10 +38,9 @@ pixi run build
 `pyproject.toml` contains both standard Python package metadata and Pixi
 configuration. Pixi manages Python 3.12 and scientific dependencies independently
 of system Python. Keep `pixi.lock` under version control for reproducible
-environments. The initial lock targets Linux x86-64; add other platforms with
-`pixi project platform add` before using Pixi on them.
+environments. The lock targets Linux x86-64.
 
-The package also supports standard Python packaging (Python 3.11+):
+To install from a source checkout without Pixi (Python 3.11+):
 
 ```bash
 python -m pip install .
@@ -44,13 +52,13 @@ an OS-managed Python installation.
 ### Run the notebook examples
 
 From the repository root, run `pixi run --locked notebooks` to open Jupyter
-Notebook in [`examples/notebooks/`](examples/notebooks/). Open a notebook and
+Notebook in [`examples/notebooks/`](https://github.com/DSMLEnthusiast/sdapy/tree/main/examples/notebooks/). Open a notebook and
 select **Run > Run All Cells**. The examples generate their own data and use
 assertions to check the results; no downloads are needed to run their cells.
 Jupyter is part of the Pixi development environment, not a dependency of the
 installed `sdapy` package.
 
-The [constraint discovery notebook](examples/notebooks/constraint_discovery.ipynb)
+The [constraint discovery notebook](https://github.com/DSMLEnthusiast/sdapy/blob/main/examples/notebooks/constraint_discovery.ipynb)
 adds Gaussian measurement noise to synthetic targets and checks held-out error
 against the noise scale rather than requiring exact recovery.
 
@@ -78,6 +86,14 @@ pixi run --locked jupyter nbconvert --to notebook --execute --stdout \
 GitHub Actions runs the locked checks, example, and notebooks on pull requests
 and pushes to `main`. It also tests the built wheel on Python 3.11 with the
 minimum supported dependencies and on Python 3.13 with the latest ones.
+
+### Publish a release
+
+Update `version` in `pyproject.toml` and merge it to `main`. To rehearse, run the
+**Release** workflow manually from the Actions tab, which uploads to TestPyPI.
+Then publish a GitHub release tagged `v<version>` to upload to PyPI. Each index
+needs a trusted publisher for `release.yml`, using the environment `testpypi` or
+`pypi`. An uploaded version cannot be replaced; fixes need a new version number.
 
 ## Discover an equation
 
@@ -149,7 +165,7 @@ coefficients reliably.
 If discovery uses forward selection, its selection-validation data must be
 separate from the calibration data. Reserve a third batch for open-loop
 testing; EKF-filtered validation states used measurement corrections and
-are not test predictions. See the [ODE notebook](examples/notebooks/ode_recovery.ipynb).
+are not test predictions. See the [ODE notebook](https://github.com/DSMLEnthusiast/sdapy/blob/main/examples/notebooks/ode_recovery.ipynb).
 
 ## Discover a candidate mass balance
 
@@ -422,4 +438,4 @@ by sparse identification of nonlinear dynamical systems*,
 
 ## License
 
-SDAPy is released under the [MIT License](LICENSE).
+SDAPy is released under the [MIT License](https://github.com/DSMLEnthusiast/sdapy/blob/main/LICENSE).
