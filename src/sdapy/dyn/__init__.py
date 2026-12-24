@@ -9,10 +9,12 @@ from ..core import (
     forward_select,
     sequential_threshold_least_squares,
 )
+from .calibration import CalibrationResult
 from .differentiation import DerivativeEstimate, estimate_derivatives
 from .model import SparseODE
 
 __all__ = [
+    "CalibrationResult",
     "DerivativeEstimate",
     "FeatureTrial",
     "ForwardSelectionResult",
