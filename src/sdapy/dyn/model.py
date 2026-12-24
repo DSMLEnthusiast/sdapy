@@ -235,6 +235,9 @@ class SparseODE:
         initial_velocity: ArrayLike | None = None,
         validation_inputs: ArrayLike | None = None,
         process_covariance_rate: ArrayLike = 0.0,
+        method: str = "RK45",
+        rtol: float = 1e-7,
+        max_step: float = np.inf,
     ) -> CalibrationResult:
         """Tune only fitted nonzero coefficients using an augmented EKF.
 
@@ -256,6 +259,11 @@ class SparseODE:
         coefficient prior variance is per active coefficient in its original
         units; coefficient process noise is zero.
 
+        ``method``, ``rtol``, and ``max_step`` are passed to SciPy's
+        ``solve_ivp`` for each interval between samples. Absolute tolerances
+        follow the current uncertainty and are not configurable. Consider an
+        implicit method such as ``"LSODA"`` for stiff dynamics.
+
         Returns a calibrated copy and diagnostics. The original model is not
         changed. Filtered states are not open-loop test predictions.
         """
@@ -271,6 +279,9 @@ class SparseODE:
             state_prior_covariance,
             coefficient_prior_variance,
             process_covariance_rate,
+            method,
+            rtol,
+            max_step,
         )
 
     def simulate(
@@ -282,6 +293,8 @@ class SparseODE:
         inputs: Callable[[float], ArrayLike] | None = None,
         rtol: float = 1e-7,
         atol: float = 1e-9,
+        max_step: float | None = None,
+        method: str = "RK45",
     ) -> NDArray[np.float64]:
         """Integrate from initial conditions and return states (samples, states).
 
@@ -295,6 +308,11 @@ class SparseODE:
             inputs: Callable returning forcing at a given time, if required.
             rtol: Relative tolerance for the ODE integrator.
             atol: Absolute tolerance for the ODE integrator.
+            max_step: Largest integrator step. By default, forced models use the
+                largest gap in ``time`` and unforced models have no limit. Set
+                it below the duration of any forcing event shorter than that gap.
+            method: SciPy ``solve_ivp`` method. Implicit methods such as
+                ``"LSODA"`` or ``"Radau"`` suit stiff dynamics.
 
         Returns:
             Simulated states, shaped (samples, states).
@@ -309,15 +327,32 @@ class SparseODE:
             self.order_,
             self.n_inputs_,
         ).validate()
+        if max_step is None:
+            max_step = float(np.diff(t).max()) if self.n_inputs_ else np.inf
+        elif not max_step > 0:
+            raise ValueError("max_step must be positive.")
+
+        # Evaluate only active terms. Short terms are padded with a trailing 1.
+        active = np.flatnonzero(self.coef_.any(axis=1))
+        weights = self.coef_[active]
+        padding = len(initial) + self.n_inputs_
+        factors = np.full((len(active), self.library_.degree), padding)
+        for row, index in enumerate(active):
+            term = self.library_.terms_[index]
+            factors[row, : len(term)] = term
 
         def rhs(at: float, state: NDArray[np.float64]) -> NDArray[np.float64]:
             """Return the augmented state derivative at time ``at`` for ``state``."""
-            forcing = None
+            forcing = ()
             if inputs is not None:
-                forcing = np.asarray(inputs(at), dtype=float).reshape(1, -1)
-            position = state[: self.n_states_][None, :]
-            velocity = state[self.n_states_ :][None, :] if self.order_ == 2 else None
-            highest = self.predict(position, velocities=velocity, inputs=forcing)[0]
+                forcing = np.asarray(inputs(at), dtype=float).ravel()
+                if len(forcing) != self.n_inputs_:
+                    raise ValueError("inputs(time) returned the wrong variable count.")
+            values = np.concatenate((state, forcing, (1.0,)))
+            with np.errstate(over="raise", invalid="raise"):
+                highest = np.prod(values[factors], axis=1) @ weights
+            if not np.isfinite(values).all() or not np.isfinite(highest).all():
+                raise ValueError("Simulation encountered nonfinite values.")
             if self.order_ == 1:
                 return highest
             return np.concatenate((state[self.n_states_ :], highest))
@@ -326,9 +361,11 @@ class SparseODE:
             rhs,
             (t[0], t[-1]),
             initial,
+            method=method,
             t_eval=t,
             rtol=rtol,
             atol=atol,
+            max_step=max_step,
         )
         if not solution.success:
             raise RuntimeError(f"ODE integration failed: {solution.message}")

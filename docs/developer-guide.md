@@ -50,6 +50,8 @@ the implementation in `core`, not in those re-export modules.
 4. `predict()` evaluates the highest derivative, not a future state.
    `simulate()` integrates the fitted right-hand side with SciPy's `solve_ivp`;
    for order two it integrates position and velocity as a first-order system.
+   For speed it evaluates only the active terms instead of calling `predict()`;
+   a test checks that the two agree.
 
 Start with the [damped oscillator example](../examples/damped_oscillator.py)
 and [dynamics tests](../tests/test_discovery.py) to see how actual trajectory
@@ -138,7 +140,3 @@ Run a focused test while iterating, for example
 `pixi run --locked test tests/test_constraints.py`. Before submitting code
 changes, run `pixi run --locked test`, `pixi run --locked lint`, and
 `pixi run --locked format-check`.
-
-The [forward-selection design notes](forward-selection-plan.md) provide
-algorithm background. This guide describes the implemented behavior; design
-notes may also discuss future work.

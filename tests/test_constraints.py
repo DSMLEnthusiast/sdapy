@@ -392,3 +392,25 @@ def test_both_r2_and_rmse_are_required(
     else:
         assert attempt.validation_r2 < min_r2
         assert attempt.validation_rmse <= max_rmse
+
+
+@pytest.mark.parametrize("offset", [0.0, 21.0, -300.0, 1e5])
+def test_search_with_bias_is_independent_of_target_offset(offset):
+    rng = np.random.default_rng(7)
+    x = rng.normal(size=(400, 2))
+    y = offset + x[:, 0]
+    result = discover_constraints(
+        x[:200],
+        y[:200],
+        validation_features=x[200:],
+        validation_targets=y[200:],
+        feature_library=PolynomialLibrary(degree=1, include_bias=True),
+        bias_index=0,
+        min_validation_r2=0.999,
+        max_validation_rmse=1e-8,
+    )
+    assert len(result.constraints) == 1
+    coefficients = result.constraints[0].feature_coefficients
+    assert_allclose(coefficients, [offset, 1, 0], atol=1e-9)
+    if offset == 0:
+        assert coefficients[0] == 0

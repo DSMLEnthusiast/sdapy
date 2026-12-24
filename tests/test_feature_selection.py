@@ -259,3 +259,17 @@ def test_forward_model_validation_requirements_and_default_compatibility():
             t, x, validation_data=(t, np.column_stack((x, x)))
         )
     assert SparseODE().fit(t, x).selection_history_ is None
+
+
+def test_constant_columns_are_unusable_when_fitting_an_intercept():
+    rng = np.random.default_rng(5)
+    constants = rng.uniform(-1000, 1000, 300)
+    signal = rng.normal(size=999)
+    x = np.column_stack((np.ones(999), np.tile(constants, (999, 1)), signal))
+    x_val = x.copy()
+    x_val[:, 1:-1] += 1
+    result = forward_select(x, signal, x_val, signal + 1, bias_index=0, max_terms=1)
+    trials = result.histories[0].rounds[0].trials
+    assert {trial.rejection_reason for trial in trials[:-1]} == {
+        "zero_or_negligible_scale"
+    }

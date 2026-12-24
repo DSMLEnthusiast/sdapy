@@ -23,7 +23,12 @@ def normalize_columns(
     """
     if reference is None:
         reference = values
-    means = reference.mean(axis=0) if center else np.zeros(values.shape[1])
+    if center:
+        # Averaging offsets from the first row keeps constant columns exactly zero.
+        origin = reference[0]
+        means = origin + (reference - origin).mean(axis=0)
+    else:
+        means = np.zeros(values.shape[1])
     centered_reference = reference - means
     scales = _column_rms(centered_reference)
     magnitudes = np.max(np.abs(reference), axis=0)

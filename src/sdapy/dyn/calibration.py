@@ -48,7 +48,10 @@ def _covariance(
         raise ValueError(f"{name} must be a finite symmetric ({size}, {size}) matrix.")
     matrix = matrix / 2 + matrix.T / 2
     if allow_zero:
-        if np.linalg.eigvalsh(matrix)[0] < 0:
+        eigenvalues = np.linalg.eigvalsh(matrix)
+        # Singular matrices can have slightly negative eigenvalues from rounding.
+        tolerance = size * np.finfo(float).eps * np.max(np.abs(eigenvalues))
+        if np.any(np.diag(matrix) < 0) or eigenvalues[0] < -tolerance:
             raise ValueError(f"{name} must be positive semidefinite.")
     else:
         try:
@@ -56,6 +59,12 @@ def _covariance(
         except np.linalg.LinAlgError as error:
             raise ValueError(f"{name} must be positive definite.") from error
     return matrix
+
+
+def _absolute_tolerances(covariance: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return packed mean and covariance tolerances relative to current uncertainty."""
+    deviations = np.sqrt(np.maximum(np.diag(covariance), np.finfo(float).tiny))
+    return 1e-7 * np.concatenate((deviations, np.outer(deviations, deviations).ravel()))
 
 
 class _AugmentedDynamics:
@@ -113,6 +122,9 @@ def _calibrate(
     state_prior_covariance: ArrayLike,
     coefficient_prior_variance: float,
     process_covariance_rate: ArrayLike,
+    method: str,
+    rtol: float,
+    max_step: float,
 ) -> CalibrationResult:
     times = TimeInput(time).validate()
     observations = MatrixInput(signals, "signals").validate()
@@ -130,6 +142,10 @@ def _calibrate(
         raise ValueError("Calibration requires at least one active coefficient.")
     if not np.isfinite(coefficient_prior_variance) or coefficient_prior_variance <= 0:
         raise ValueError("coefficient_prior_variance must be finite and positive.")
+    if not np.isfinite(rtol) or rtol <= 0:
+        raise ValueError("rtol must be finite and positive.")
+    if not max_step > 0:
+        raise ValueError("max_step must be positive.")
     physical_size = len(initial)
     mean = np.concatenate((initial, model.coef_[terms, outputs]))
     size = len(mean)
@@ -171,8 +187,10 @@ def _calibrate(
                     np.concatenate((mean, covariance.ravel())),
                     t_eval=[end],
                     args=(i,),
-                    rtol=1e-7,
-                    atol=1e-9,
+                    method=method,
+                    rtol=rtol,
+                    atol=_absolute_tolerances(covariance),
+                    max_step=max_step,
                 )
                 if not prediction.success:
                     raise RuntimeError(prediction.message)

@@ -24,8 +24,13 @@ class TimeInput:
         steps = np.diff(result)
         if np.any(steps <= 0):
             raise ValueError("time must be strictly increasing.")
-        if self.uniform and not np.allclose(steps, steps.mean(), rtol=1e-5, atol=0):
-            raise ValueError("Derivative estimation requires uniformly sampled time.")
+        if self.uniform:
+            # Large timestamps (e.g. epoch seconds) have coarse floating-point steps.
+            resolution = 2 * np.spacing(np.max(np.abs(result)))
+            if not np.allclose(steps, steps.mean(), rtol=1e-5, atol=resolution):
+                raise ValueError(
+                    "Derivative estimation requires uniformly sampled time."
+                )
         return result
 
 
